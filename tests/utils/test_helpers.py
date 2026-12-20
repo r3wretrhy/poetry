@@ -16,6 +16,7 @@ from poetry.utils.download import download_file
 from poetry.utils.helpers import directory
 from poetry.utils.helpers import ensure_path
 from poetry.utils.helpers import extractall
+from poetry.utils.helpers import remove_directory
 from poetry.utils.helpers import get_file_hash
 from poetry.utils.helpers import get_highest_priority_hash_type
 from poetry.utils.helpers import merge_dicts
@@ -455,3 +456,33 @@ def test_unknown_helpers_attribute_still_raises_attribute_error() -> None:
 
     with pytest.raises(AttributeError):
         helpers.definitely_not_a_real_attribute  # noqa: B018
+
+
+@pytest.mark.skipif(WINDOWS, reason="POSIX directory permission semantics")
+def test_remove_directory_force_readonly_subdir_and_broken_symlink(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "tree"
+    ro_dir = root / "ro_dir"
+    unreadable_dir = root / "unreadable_dir"
+    ro_dir.mkdir(parents=True)
+    unreadable_dir.mkdir(parents=True)
+
+    ro_file = ro_dir / "file.txt"
+    ro_file.write_text("data", encoding="utf-8")
+    broken_link = ro_dir / "broken"
+    broken_link.symlink_to(tmp_path / "missing_target")
+    (unreadable_dir / "inner.txt").write_text("inner", encoding="utf-8")
+
+    ro_file.chmod(0o444)
+    ro_dir.chmod(0o555)
+    unreadable_dir.chmod(0o000)
+
+    try:
+        remove_directory(root, force=True)
+    finally:
+        for p, m in ((ro_dir, 0o755), (unreadable_dir, 0o755), (ro_file, 0o644)):
+            if p.exists():
+                p.chmod(m)
+
+    assert not root.exists()

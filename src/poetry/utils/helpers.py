@@ -81,11 +81,22 @@ def _on_rm_error(
 
 
 def _on_rm_error(func: Callable[[str], None], path: str, exc_info: Any) -> None:
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         return
 
-    os.chmod(path, stat.S_IWRITE)
-    func(path)
+    if not os.path.islink(path):
+        mode = stat.S_IRWXU if os.path.isdir(path) else stat.S_IWUSR | stat.S_IRUSR
+        os.chmod(path, os.stat(path).st_mode | mode)
+
+    if func in (os.unlink, os.remove, os.rmdir):
+        parent = os.path.dirname(path)
+        if parent and os.path.isdir(parent) and not os.access(parent, os.W_OK | os.X_OK):
+            os.chmod(parent, os.stat(parent).st_mode | stat.S_IRWXU)
+        func(path)
+    elif func in (os.open, os.scandir, os.listdir):
+        remove_directory(Path(path), force=True)
+    else:
+        func(path)
 
 
 def remove_directory(path: Path, force: bool = False) -> None:
